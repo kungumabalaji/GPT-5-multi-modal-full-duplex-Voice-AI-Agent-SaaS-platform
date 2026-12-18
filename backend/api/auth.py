@@ -82,7 +82,9 @@ def get_current_user(
             "user_id": payload["oid"],
             "tenant_id": payload["tid"],
             "name": payload.get("name"),
-            "email": payload.get("preferred_username")
+            "email": payload.get("preferred_username"),
+            # App roles assigned in Entra ID (App registration > App roles)
+            "roles": payload.get("roles", [])
         }
 
     except HTTPException:
@@ -110,8 +112,7 @@ async def get_permissions(current_user=Depends(get_current_user)):
     return {
         "user_id": current_user["user_id"],
         "tenant_id": current_user["tenant_id"],
-        "role": current_user["role"],
-        "permissions": current_user["permissions"]
+        "roles": current_user["roles"],
     }
 
 

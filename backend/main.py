@@ -1,5 +1,14 @@
+import os
+
+# Load .env BEFORE importing routes: api/auth.py reads env vars at import time
+from dotenv import load_dotenv
+
+load_dotenv()
+
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 from api.routes import api_router
+
 app = FastAPI(
      title="MindSpeakAI",
      description="AN AI VOICE SAAS",
@@ -7,6 +16,16 @@ app = FastAPI(
 
 )
 
+cors_origins = os.getenv(
+    "CORS_ORIGINS",
+    "http://localhost:5173,http://127.0.0.1:5173"
+)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[origin.strip() for origin in cors_origins.split(",") if origin.strip()],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 app.include_router(api_router, prefix="/api/v1")
 

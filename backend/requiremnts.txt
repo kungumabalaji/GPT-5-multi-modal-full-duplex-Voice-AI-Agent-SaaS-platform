@@ -1,3 +1,6 @@
 openai 
 groq
 uvicorn 
+fastapi
+python-dotenv
+PyJWT[crypto]

@@ -62,4 +62,6 @@ stages:
               appName: MindSpeak
               package: $(Build.ArtifactStagingDirectory)/backend.zip
               runtimeStack: PYTHON|3.12
+              # Tell Azure to run "pip install -r requirements.txt" (Oryx build) on every deploy
+              appSettings: -SCM_DO_BUILD_DURING_DEPLOYMENT true -ENABLE_ORYX_BUILD true
               startUpCommand: gunicorn -w 2 -k uvicorn_worker.UvicornWorker -b 0.0.0.0:8000 --timeout 120 main:app

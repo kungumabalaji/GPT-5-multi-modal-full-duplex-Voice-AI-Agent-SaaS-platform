@@ -26,9 +26,9 @@ stages:
 
       - job: Frontend
         steps:
-          - task: NodeTool@0
+          - task: UseNode@1
             inputs:
-              versionSpec: "22.x"
+              version: "22.x"
           - script: npm ci
             workingDirectory: frontend
             displayName: Install frontend packages
@@ -37,3 +37,29 @@ stages:
             displayName: Type-check and build frontend
             env:
               VITE_API_BASE_URL: https://mindspeak-dvhkhgg0a3ayg5dh.swedencentral-01.azurewebsites.net/api/v1
+  - stage: DeployBackend
+    displayName: Deploy backend
+    dependsOn: Test
+    # Only deploy when every test passed, and only from the main branch
+    condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'))
+    jobs:
+      - job: Backend
+        steps:
+          # Built from GitHub, so backend/.env can never be inside this zip
+          - task: ArchiveFiles@2
+            displayName: Zip the backend folder
+            inputs:
+              rootFolderOrFile: backend
+              includeRootFolder: false
+              archiveType: zip
+              archiveFile: $(Build.ArtifactStagingDirectory)/backend.zip
+
+          - task: AzureWebApp@1
+            displayName: Upload to App Service MindSpeak
+            inputs:
+              azureSubscription: mindspeak-azure
+              appType: webAppLinux
+              appName: MindSpeak
+              package: $(Build.ArtifactStagingDirectory)/backend.zip
+              runtimeStack: PYTHON|3.12
+              startUpCommand: gunicorn -w 2 -k uvicorn_worker.UvicornWorker -b 0.0.0.0:8000 --timeout 120 main:app

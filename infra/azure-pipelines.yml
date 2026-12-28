@@ -8,6 +8,11 @@ trigger:
 pool:
   vmImage: ubuntu-latest
 
+# The two public addresses of the app
+variables:
+  BACKEND_API_URL: https://mindspeak-dvhkhgg0a3ayg5dh.swedencentral-01.azurewebsites.net/api/v1
+  FRONTEND_URL: https://kind-beach-0c7421c0f.3.azurestaticapps.net
+
 stages:
   - stage: Test
     displayName: Run tests
@@ -36,7 +41,7 @@ stages:
             workingDirectory: frontend
             displayName: Type-check and build frontend
             env:
-              VITE_API_BASE_URL: https://mindspeak-dvhkhgg0a3ayg5dh.swedencentral-01.azurewebsites.net/api/v1
+              VITE_API_BASE_URL: $(BACKEND_API_URL)
   - stage: DeployBackend
     displayName: Deploy backend
     dependsOn: Test
@@ -62,6 +67,34 @@ stages:
               appName: MindSpeak
               package: $(Build.ArtifactStagingDirectory)/backend.zip
               runtimeStack: PYTHON|3.12
-              # Tell Azure to run "pip install -r requirements.txt" (Oryx build) on every deploy
-              appSettings: -SCM_DO_BUILD_DURING_DEPLOYMENT true -ENABLE_ORYX_BUILD true
+              # Install requirements.txt on every deploy (Oryx build), and let the frontend call the API (CORS)
+              appSettings: -SCM_DO_BUILD_DURING_DEPLOYMENT true -ENABLE_ORYX_BUILD true -CORS_ORIGINS $(FRONTEND_URL)
               startUpCommand: gunicorn -w 2 -k uvicorn_worker.UvicornWorker -b 0.0.0.0:8000 --timeout 120 main:app
+
+  - stage: DeployFrontend
+    displayName: Deploy frontend
+    dependsOn: DeployBackend
+    condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'))
+    jobs:
+      - job: Frontend
+        steps:
+          - task: UseNode@1
+            inputs:
+              version: "22.x"
+          - script: npm ci
+            workingDirectory: frontend
+            displayName: Install frontend packages
+          - script: npm run build
+            workingDirectory: frontend
+            displayName: Build frontend
+            env:
+              VITE_API_BASE_URL: $(BACKEND_API_URL)
+
+          # Upload the finished frontend/dist folder (already built above)
+          - task: AzureStaticWebApp@0
+            displayName: Upload to Static Web App
+            inputs:
+              app_location: frontend/dist
+              skip_app_build: true
+              skip_api_build: true
+              azure_static_web_apps_api_token: $(SWA_DEPLOYMENT_TOKEN)

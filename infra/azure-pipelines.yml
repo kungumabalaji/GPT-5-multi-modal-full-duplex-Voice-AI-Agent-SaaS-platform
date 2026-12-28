@@ -1,0 +1,39 @@
+# Runs every time you push to main
+trigger:
+  branches:
+    include:
+      - main
+
+# A fresh Linux computer from Microsoft (your free 1800 minutes)
+pool:
+  vmImage: ubuntu-latest
+
+stages:
+  - stage: Test
+    displayName: Run tests
+    jobs:
+      - job: Backend
+        steps:
+          - task: UsePythonVersion@0
+            inputs:
+              versionSpec: "3.12"
+          - script: pip install -r requirements.txt -r requirements-dev.txt
+            workingDirectory: backend
+            displayName: Install backend packages
+          - script: python -m pytest
+            workingDirectory: backend
+            displayName: Run backend tests
+
+      - job: Frontend
+        steps:
+          - task: NodeTool@0
+            inputs:
+              versionSpec: "22.x"
+          - script: npm ci
+            workingDirectory: frontend
+            displayName: Install frontend packages
+          - script: npm run build
+            workingDirectory: frontend
+            displayName: Type-check and build frontend
+            env:
+              VITE_API_BASE_URL: https://mindspeak-dvhkhgg0a3ayg5dh.swedencentral-01.azurewebsites.net/api/v1

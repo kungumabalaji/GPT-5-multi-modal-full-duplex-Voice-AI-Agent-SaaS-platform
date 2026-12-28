@@ -1,27 +1,31 @@
-
-
-
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from database.session import get_db
 from models.agent import Agent
 from agents.voiceagent import prepare_voice_agent
-from service.openai_realtime import create_client_secret
+from service.openai_live import create_live_session
 
 router = APIRouter(prefix="/voice", tags=["Voice"])
 
 
+class VoiceSessionRequest(BaseModel):
+    agent_id: UUID
+    # The browser's WebRTC connection offer
+    sdp: str = Field(min_length=1)
+
+
 @router.post("/session")
 async def create_session(
-    agent_id: UUID,
+    body: VoiceSessionRequest,
     db: Session = Depends(get_db)
 ):
     # 1. Find the selected agent in PostgreSQL
     agent = db.query(Agent).filter(
-        Agent.id == agent_id
+        Agent.id == body.agent_id
     ).first()
 
     if agent is None:
@@ -30,7 +34,7 @@ async def create_session(
             detail="Agent not found"
         )
 
-    # 2. Prepare the voice agent configuration
+    # 2. Build the GPT-Live session settings
     try:
         session_config = prepare_voice_agent(agent)
     except ValueError as exc:
@@ -39,9 +43,9 @@ async def create_session(
             detail=str(exc)
         )
 
-    # 3. Request a temporary OpenAI client secret
+    # 3. Send the browser's offer to OpenAI GPT-Live
     try:
-        result = await create_client_secret(session_config)
+        result = await create_live_session(session_config, body.sdp)
 
     except RuntimeError as exc:
         raise HTTPException(
@@ -49,8 +53,8 @@ async def create_session(
             detail=str(exc)
         )
 
-    # 4. Return the temporary secret to the frontend
+    # 4. Give OpenAI's answer back to the browser
     return {
-        "client_secret": result["value"],
-        "expires_at": result["expires_at"]
+        "sdp": result["sdp"],
+        "session_id": result["session_id"]
     }

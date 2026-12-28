@@ -1,0 +1,12 @@
+fastapi==0.168.0
+uvicorn==0.56.0
+gunicorn==27.0.1
+uvicorn-worker==0.4.0
+SQLAlchemy==2.1.10
+psycopg[binary]==3.3.10
+alembic==1.20.1
+httpx==0.29.0
+python-dotenv==1.2.4
+PyJWT[crypto]==2.15.1
+openai==3.68.0
+groq==1.7.0

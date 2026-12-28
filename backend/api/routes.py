@@ -1,5 +1,5 @@
 from fastapi import APIRouter
-from api import auth, voice, agent
+from api import auth, voice, agent, call, workspace
 
 api_router = APIRouter()
 
@@ -10,5 +10,7 @@ async def test_api():
 
 
 api_router.include_router(auth.router, prefix="/auth")
+api_router.include_router(workspace.router)
 api_router.include_router(voice.router)
 api_router.include_router(agent.router)
+api_router.include_router(call.router)

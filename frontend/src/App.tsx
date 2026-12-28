@@ -1,23 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  businesses,
-  initialAgents,
-  initialCalls,
-  initialCampaigns,
-  knowledgeSources,
-  phoneNumbers,
-  type Agent,
-  type CallRecord,
-  type Campaign,
-  type KnowledgeSource,
-} from "./data";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api } from "./api";
+import { type Agent, type Business, type CallRecord, type TeamMember } from "./data";
 import {
   AgentEditor,
   AgentsScreen,
   AnalyticsScreen,
   CallDetailScreen,
   CampaignsScreen,
-  CampaignWizard,
   CallsScreen,
   Icon,
   KnowledgeScreen,
@@ -43,7 +32,7 @@ const navigation: ScreenMeta[] = [
 ];
 
 const titles: Record<string, { title: string; subtitle: string }> = {
-  overview: { title: "Overview", subtitle: "Here’s what’s happening across your business today." },
+  overview: { title: "Overview", subtitle: "Here’s what’s happening across your business." },
   agents: { title: "AI Agents", subtitle: "Build, test, and manage your AI workforce." },
   knowledge: { title: "Knowledge Base", subtitle: "Keep the information your agents rely on accurate and up to date." },
   numbers: { title: "Phone Numbers", subtitle: "Manage your inbound lines, routing, and business hours." },
@@ -51,50 +40,88 @@ const titles: Record<string, { title: string; subtitle: string }> = {
   calls: { title: "Call History", subtitle: "Search and review conversations across your business." },
   analytics: { title: "Analytics", subtitle: "Understand how conversations perform over time." },
   quality: { title: "Quality Assurance", subtitle: "Review quality signals and keep every conversation on track." },
-  settings: { title: "Settings", subtitle: "Manage access, integrations, and data policies." },
+  settings: { title: "Settings", subtitle: "Your team and workspace." },
 };
 
-function createAgent(businessId: string): Agent {
+function newAgent(businessId: string): Agent {
   return {
-    id: `agent-draft-${Date.now()}`,
+    id: "",
     businessId,
     name: "",
     description: "",
     type: "Voice",
     status: "Draft",
-    language: "English (US)",
+    language: "en-GB",
     version: 1,
-    model: "gpt-realtime",
+    model: "gpt-live-1.2",
     voice: "marin",
     instructions: "",
   };
 }
 
+const errorText = (cause: unknown) => (cause instanceof Error ? cause.message : "Something went wrong.");
+
 export default function App() {
-  const [businessId, setBusinessId] = useState(businesses[0].id);
+  const [businesses, setBusinesses] = useState<Business[]>([]);
+  const [members, setMembers] = useState<TeamMember[]>([]);
+  const [businessId, setBusinessId] = useState("");
+  const [agents, setAgents] = useState<Agent[]>([]);
+  const [calls, setCalls] = useState<CallRecord[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
   const [screen, setScreen] = useState("overview");
-  const [agents, setAgents] = useState(initialAgents);
-  const [calls] = useState(initialCalls);
-  const [campaigns, setCampaigns] = useState(initialCampaigns);
-  const [sources, setSources] = useState(knowledgeSources);
-  const [numbers, setNumbers] = useState(phoneNumbers);
   const [editingAgent, setEditingAgent] = useState<Agent | null>(null);
-  const [selectedCall, setSelectedCall] = useState<CallRecord | null>(null);
+  const [selectedCallId, setSelectedCallId] = useState<string | null>(null);
   const [screenBeforeCall, setScreenBeforeCall] = useState("calls");
-  const [campaignWizardOpen, setCampaignWizardOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
   const [toastMessage, setToastMessage] = useState("");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement | null>(null);
-  const business = businesses.find((item) => item.id === businessId) ?? businesses[0];
-  const businessAgents = useMemo(() => agents.filter((item) => item.businessId === businessId), [agents, businessId]);
-  const businessCalls = useMemo(() => calls.filter((item) => item.businessId === businessId), [calls, businessId]);
-  const businessCampaigns = useMemo(() => campaigns.filter((item) => item.businessId === businessId), [campaigns, businessId]);
-  const businessSources = useMemo(() => sources.filter((item) => item.businessId === businessId), [sources, businessId]);
-  const businessNumbers = numbers.filter((item) => item.businessId === businessId);
+  const business = businesses.find((item) => item.id === businessId);
+  // Until Microsoft sign-in is connected, act as the first user in the database
+  const currentUser = members[0];
   const title = titles[screen] ?? titles.overview;
-  const activeNav = selectedCall ? screenBeforeCall : screen;
+  const activeNav = selectedCallId ? screenBeforeCall : screen;
   const dismissToast = useCallback(() => setToastMessage(""), []);
+
+  // Load businesses and users once
+  useEffect(() => {
+    Promise.all([api.tenants(), api.users()])
+      .then(([tenantRows, userRows]) => {
+        setBusinesses(tenantRows);
+        setMembers(userRows);
+        setBusinessId((current) => current || tenantRows[0]?.id || "");
+        if (!tenantRows.length) setLoading(false);
+      })
+      .catch((cause: unknown) => {
+        setLoadError(errorText(cause));
+        setLoading(false);
+      });
+  }, []);
+
+  const loadCalls = useCallback(() => {
+    if (!businessId) return;
+    api.calls(businessId)
+      .then(setCalls)
+      .catch((cause: unknown) => setToastMessage(`Could not load calls: ${errorText(cause)}`));
+  }, [businessId]);
+
+  // Load agents and calls whenever the business changes
+  useEffect(() => {
+    if (!businessId) return;
+    let active = true;
+    setLoading(true);
+    Promise.all([api.agents(businessId), api.calls(businessId)])
+      .then(([agentRows, callRows]) => {
+        if (!active) return;
+        setAgents(agentRows);
+        setCalls(callRows);
+        setLoadError("");
+      })
+      .catch((cause: unknown) => { if (active) setLoadError(errorText(cause)); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [businessId]);
 
   useEffect(() => {
     const handleShortcut = (event: KeyboardEvent) => {
@@ -110,104 +137,89 @@ export default function App() {
   }, []);
 
   const navigateTo = (destination: string) => {
-    setSelectedCall(null);
+    setSelectedCallId(null);
     setEditingAgent(null);
-    setCampaignWizardOpen(false);
     setScreen(destination);
     setSidebarOpen(false);
   };
 
   const openCallDetails = (call: CallRecord) => {
     setScreenBeforeCall(screen);
-    setSelectedCall(call);
+    setSelectedCallId(call.id);
   };
 
-  const saveAgent = (agent: Agent) => {
-    setAgents((current) => current.some((item) => item.id === agent.id)
-      ? current.map((item) => item.id === agent.id ? agent : item)
-      : [...current, agent]);
-    setEditingAgent(agent);
-  };
-
-  const launchCampaign = (name: string, agent: string, eligibleContacts: number) => {
-    const newCampaign: Campaign = {
-      id: `campaign-${Date.now()}`,
-      businessId,
-      name: name.trim() || "New campaign",
-      agent,
-      status: "Scheduled",
-      progress: 0,
-      calls: `0 / ${eligibleContacts.toLocaleString()}`,
-      date: "Ready to schedule",
-    };
-    setCampaigns((current) => [newCampaign, ...current]);
-    setCampaignWizardOpen(false);
-    setScreen("campaigns");
-    setToastMessage("Campaign saved to this workspace preview. No calls were placed.");
+  const saveAgent = async (agent: Agent, publish: boolean): Promise<Agent | null> => {
+    try {
+      let saved: Agent;
+      if (agent.id) {
+        saved = await api.updateAgent(agent, publish ? "published" : undefined);
+      } else {
+        if (!currentUser) throw new Error("No user found in the database to create the agent as.");
+        saved = await api.createAgent(agent, businessId, currentUser.id);
+        if (publish) saved = await api.updateAgent(saved, "published");
+      }
+      setAgents((current) => current.some((item) => item.id === saved.id)
+        ? current.map((item) => item.id === saved.id ? saved : item)
+        : [saved, ...current]);
+      setEditingAgent(saved);
+      setToastMessage(publish ? `${saved.name} published (version ${saved.version}).` : `${saved.name} saved.`);
+      return saved;
+    } catch (cause) {
+      setToastMessage(`Could not save the agent: ${errorText(cause)}`);
+      return null;
+    }
   };
 
   const renderScreen = () => {
-    if (selectedCall) {
-      return <CallDetailScreen call={selectedCall} onBack={() => { setSelectedCall(null); setScreen(screenBeforeCall); }} />;
+    if (loadError) {
+      return <div className="empty-state"><strong>Could not load your data</strong><p>{loadError}</p></div>;
+    }
+    if (!loading && !businesses.length) {
+      return <div className="empty-state"><strong>No business found</strong><p>Add a row to the tenants table in your database, then reload this page.</p></div>;
+    }
+    if (loading) {
+      return <div className="empty-state">Loading…</div>;
+    }
+    if (selectedCallId) {
+      return <CallDetailScreen callId={selectedCallId} onBack={() => { setSelectedCallId(null); setScreen(screenBeforeCall); }} />;
     }
     if (editingAgent) {
       return <AgentEditor
-        key={editingAgent.id}
+        key={editingAgent.id || "new"}
         agent={editingAgent}
-        knowledgeSources={businessSources}
         onBack={() => setEditingAgent(null)}
-        onSave={(agent) => { saveAgent({ ...agent, status: "Draft" }); setToastMessage("Draft saved in this workspace preview."); }}
-        onPublish={(agent) => { saveAgent(agent); setToastMessage(`${agent.name} published as version ${agent.version}.`); }}
-        onToast={setToastMessage}
+        onSave={saveAgent}
+        onCallEnded={loadCalls}
       />;
-    }
-    if (campaignWizardOpen) {
-      return <CampaignWizard agents={businessAgents} onBack={() => setCampaignWizardOpen(false)} onLaunch={launchCampaign} />;
     }
 
     switch (screen) {
       case "agents":
-        return <AgentsScreen agents={businessAgents} onOpenAgent={setEditingAgent} onCreate={() => setEditingAgent(createAgent(businessId))} />;
+        return <AgentsScreen agents={agents} onOpenAgent={setEditingAgent} onCreate={() => setEditingAgent(newAgent(businessId))} />;
       case "knowledge":
-        return <KnowledgeScreen
-          sources={businessSources}
-          onAddSource={(source: KnowledgeSource) => setSources((current) => [{ ...source, businessId }, ...current])}
-          onToast={setToastMessage}
-        />;
+        return <KnowledgeScreen />;
       case "numbers":
-        return <PhoneNumbersScreen
-          numbers={businessNumbers}
-          agents={businessAgents.filter((agent) => agent.type === "Voice")}
-          onToast={setToastMessage}
-          onUpdate={(number) => setNumbers((current) => current.map((item) => item.id === number.id ? number : item))}
-        />;
+        return <PhoneNumbersScreen />;
       case "campaigns":
-        return <CampaignsScreen campaigns={businessCampaigns} onCreate={() => setCampaignWizardOpen(true)} onToast={setToastMessage} />;
+        return <CampaignsScreen />;
       case "calls":
-        return <CallsScreen
-          calls={businessCalls}
-          agents={businessAgents}
-          initialSearch={searchTerm}
-          onSelectCall={openCallDetails}
-        />;
+        return <CallsScreen calls={calls} agents={agents} initialSearch={searchTerm} onSelectCall={openCallDetails} onRefresh={loadCalls} />;
       case "analytics":
-        return <AnalyticsScreen business={business} agents={businessAgents} />;
+        return <AnalyticsScreen agents={agents} calls={calls} />;
       case "quality":
-        return <QualityScreen calls={businessCalls} onSelectCall={openCallDetails} />;
+        return <QualityScreen />;
       case "settings":
-        return <SettingsScreen onToast={setToastMessage} />;
+        return <SettingsScreen members={members} />;
       default:
-        return <OverviewScreen business={business} calls={businessCalls} onSelectCall={openCallDetails} onNavigate={navigateTo} />;
+        return <OverviewScreen agents={agents} calls={calls} onSelectCall={openCallDetails} onNavigate={navigateTo} />;
     }
   };
 
-  const currentTitle = selectedCall
-    ? { title: "Call details", subtitle: "Review the recording, transcript, and quality signals." }
+  const currentTitle = selectedCallId
+    ? { title: "Call details", subtitle: "Review the transcript and call information." }
     : editingAgent
       ? { title: "Agent editor", subtitle: "Configure, test, and publish your agent." }
-      : campaignWizardOpen
-        ? { title: "Campaign setup", subtitle: "Set up an outbound campaign step by step." }
-        : title;
+      : title;
 
   return (
     <div className="app-shell">
@@ -229,14 +241,12 @@ export default function App() {
             >
               <Icon name={item.icon} size={18} />
               <span>{item.label}</span>
-              {item.key === "quality" && <span className="nav-count">2</span>}
             </button>
           ))}
         </nav>
         <div className="sidebar-bottom">
-          <div className="sidebar-help"><span className="help-mark"><Icon name="spark" size={16} /></span><span><strong>Need a hand?</strong><small>Explore the getting started guide</small></span><Icon name="arrow" size={14} /></div>
           <button className="sidebar-profile" type="button" onClick={() => navigateTo("settings")}>
-            <span className="profile-avatar">OM</span><span><strong>Olivia Martin</strong><small>Workspace owner</small></span><Icon name="more" size={17} />
+            <span className="profile-avatar">{currentUser?.initials ?? "?"}</span><span><strong>{currentUser?.name ?? "No user"}</strong><small>{currentUser?.email ?? "Add a user to the database"}</small></span><Icon name="more" size={17} />
           </button>
         </div>
       </aside>
@@ -245,18 +255,18 @@ export default function App() {
         <header className="global-header">
           <button className="mobile-menu" type="button" aria-label="Open navigation" onClick={() => setSidebarOpen(true)}><span /><span /><span /></button>
           <label className="business-switcher" aria-label="Select business">
-            <span className={`business-monogram monogram-${business.tone}`}>{business.initials}</span>
-            <span className="business-switcher-copy"><small>BUSINESS</small><select value={businessId} onChange={(event) => { setBusinessId(event.target.value); setSelectedCall(null); setEditingAgent(null); setCampaignWizardOpen(false); }} aria-label="Business"><option value="northstar">Northstar Clinics</option><option value="everline">Everline Retail</option><option value="atlas">Atlas Finance</option></select></span>
+            <span className={`business-monogram monogram-${business?.tone ?? "mint"}`}>{business?.initials ?? "–"}</span>
+            <span className="business-switcher-copy"><small>BUSINESS</small><select value={businessId} onChange={(event) => { setBusinessId(event.target.value); setSelectedCallId(null); setEditingAgent(null); }} aria-label="Business">{businesses.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></span>
             <Icon name="chevron" size={15} />
           </label>
           <div className="header-divider" />
-          <div className="global-search"><Icon name="search" size={16} /><input ref={searchRef} value={searchTerm} onChange={(event) => setSearchTerm(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") navigateTo("calls"); }} placeholder="Search calls, agents, campaigns..." /><kbd>⌘ K</kbd></div>
-          <div className="header-actions"><span className="environment-pill"><i />Workspace preview</span><button className="header-icon-button notification-button" type="button" aria-label="Notifications" onClick={() => setToastMessage("You’re all caught up — no new notifications.")}><Icon name="bell" size={18} /><i /></button><span className="header-user-avatar">OM</span></div>
+          <div className="global-search"><Icon name="search" size={16} /><input ref={searchRef} value={searchTerm} onChange={(event) => setSearchTerm(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") navigateTo("calls"); }} placeholder="Search calls by caller or agent..." /><kbd>⌘ K</kbd></div>
+          <div className="header-actions"><span className="header-user-avatar">{currentUser?.initials ?? "?"}</span></div>
         </header>
         <main className="workspace-main">
-          {!editingAgent && !campaignWizardOpen && !selectedCall && <ScreenTitle title={currentTitle.title} subtitle={currentTitle.subtitle} />}
+          {!editingAgent && !selectedCallId && <ScreenTitle title={currentTitle.title} subtitle={currentTitle.subtitle} />}
           {renderScreen()}
-          <footer className="workspace-footer"><span>MindSpeak AI</span><span>·</span><span>Workspace preview · Sample data</span><span className="footer-spacer" /><button type="button" onClick={() => setToastMessage("Help centre is coming soon.")}>Help centre</button><span>·</span><span>© 2026 MindSpeak AI</span></footer>
+          <footer className="workspace-footer"><span>MindSpeak AI</span><span className="footer-spacer" /><span>© 2026 MindSpeak AI</span></footer>
         </main>
       </div>
       {toastMessage && <Toast message={toastMessage} onClose={dismissToast} />}
